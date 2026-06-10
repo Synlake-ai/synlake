@@ -1,0 +1,18 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "title": "Synlake MCP server configuration",
+  "description": "Credentials needed to call Synlake tools. Get a key at https://synlake.ai.",
+  "required": ["synlakeApiKey"],
+  "properties": {
+    "synlakeApiKey": {
+      "type": "string",
+      "title": "Synlake API key",
+      "description": "Your Synlake API key (format: sk_synlake_...). Sent as `Authorization: Bearer <key>` on every MCP call.",
+      "format": "password",
+      "minLength": 12,
+      "pattern": "^sk_synlake_"
+    }
+  },
+  "additionalProperties": false
+}

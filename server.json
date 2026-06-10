@@ -1,0 +1,26 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.Synlake-ai/mcp-server",
+  "version": "0.2.0",
+  "title": "Synlake — Cloud Infrastructure for AI Agents",
+  "description": "Compare, estimate, and deploy cloud infrastructure across AWS, GCP, and Azure for AI agents.",
+  "websiteUrl": "https://synlake.ai",
+  "repository": {
+    "url": "https://github.com/Synlake-ai/Synlake",
+    "source": "github"
+  },
+  "remotes": [
+    {
+      "type": "streamable-http",
+      "url": "https://api.synlake.ai/api/mcp",
+      "headers": [
+        {
+          "name": "Authorization",
+          "description": "Bearer token with your Synlake API key (sk_synlake_...)",
+          "isRequired": true,
+          "isSecret": true
+        }
+      ]
+    }
+  ]
+}

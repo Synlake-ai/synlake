@@ -1,0 +1,943 @@
+openapi: 3.1.0
+info:
+  title: Synlake API
+  version: 0.1.0
+  summary: B2AI infrastructure layer for autonomous agents.
+  description: |
+    Synlake is a B2AI (Business-to-AI) infrastructure layer for autonomous
+    agents. It normalizes AWS, GCP, and Azure into a unified schema, generates
+    execution kits (Terraform HCL + CLI commands), and simulates costs before
+    deployment.
+
+    An agent describes its intent — v0.1 supports `compute` only; storage,
+    database, and networking are on the roadmap — plus requirements and
+    constraints. Synlake responds with the best option, cross-provider
+    alternatives, and ready-to-execute code.
+
+    ## Authentication
+
+    All endpoints (except `GET /v1/providers`) require an API key passed as a
+    Bearer token:
+
+    ```
+    Authorization: Bearer sk_synlake_XXXXXXXXXXXX
+    ```
+
+    ## Pricing
+
+    Pay-per-execution with a free tier of 100 calls/month. See
+    [API_SPEC.md](https://github.com/Walle-tr/synlake-api/blob/main/API_SPEC.md#pricing-model--pay-per-execution)
+    for full pricing details.
+  contact:
+    name: Synlake Support
+    email: admin@synlake.ai
+    url: https://synlake.ai
+  license:
+    name: Proprietary
+    url: https://synlake.ai/terms
+  termsOfService: https://synlake.ai/terms
+
+servers:
+  - url: https://api.synlake.ai
+    description: Production
+
+security:
+  - BearerAuth: []
+
+tags:
+  - name: Infrastructure
+    description: Query, compare, and estimate cloud infrastructure across providers.
+  - name: Execution
+    description: Validate execution kits before deployment.
+  - name: Providers
+    description: Available cloud providers and services.
+  - name: Agent
+    description: Agent usage and authentication metadata.
+  - name: Billing
+    description: Stripe-backed metered billing activation.
+
+paths:
+  /v1/infrastructure/query:
+    post:
+      operationId: queryInfrastructure
+      summary: Recommend infrastructure with execution kit
+      description: |
+        The primary endpoint. The agent describes its intent and requirements;
+        Synlake responds with a normalized recommendation, cross-provider
+        alternatives, and an execution kit (Terraform HCL + CLI commands).
+
+        Billed as `query_full` ($0.10/call) when an execution kit is included,
+        `query_basic` ($0.05/call) otherwise.
+      tags: [Infrastructure]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/InfrastructureQueryRequest'
+            example:
+              intent: compute
+              requirements:
+                vcpus: 4
+                memory_gb: 16
+                storage_gb: 100
+                gpu: false
+                region: us-east-1
+                os: linux
+              constraints:
+                max_monthly_budget_usd: 100
+                providers: [aws, gcp, azure]
+                compliance: []
+                availability: standard
+              output:
+                include_terraform: true
+                include_cli: true
+                include_alternatives: true
+                max_alternatives: 3
+      responses:
+        '200':
+          description: Recommendation with execution kit and alternatives.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InfrastructureQueryResponse'
+              example:
+                request_id: req_abc123
+                timestamp: '2026-05-02T15:30:00Z'
+                recommendation:
+                  provider: aws
+                  service: ec2
+                  instance_type: t3.xlarge
+                  region: us-east-1
+                  specs:
+                    vcpus: 4
+                    memory_gb: 16
+                    storage_gb: 100
+                    network_bandwidth: up to 5 Gbps
+                  pricing:
+                    hourly: 0.1664
+                    monthly_estimate: 119.81
+                    currency: USD
+                    pricing_model: on_demand
+                    last_updated: '2026-05-01T00:00:00Z'
+                  execution_kit:
+                    terraform: |
+                      resource "aws_instance" "synlake" {
+                        ami           = "ami-0c55b159cbfafe1f0"
+                        instance_type = "t3.xlarge"
+                      }
+                    cli: aws ec2 run-instances --image-id ami-0c55b159cbfafe1f0 --instance-type t3.xlarge
+                    estimated_deploy_time: 2-3 minutes
+                  confidence: 0.95
+                alternatives: []
+                guardrails:
+                  budget_check: PASS
+                  monthly_estimate_vs_budget: 119.81 USD > 100 USD
+                  compliance_check: PASS
+                  region_available: true
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '422':
+          $ref: '#/components/responses/BudgetExceeded'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/ProviderUnavailable'
+
+  /v1/infrastructure/estimate:
+    post:
+      operationId: estimateInfrastructure
+      summary: Estimate costs without execution kits
+      description: |
+        Cost-only estimation across providers. Faster than `/query` because it
+        skips execution kit generation. **Anonymous-friendly**: callable
+        without an `Authorization` header (rate-limited per client IP via
+        `ESTIMATE_IP_RATE_LIMIT`, default 20/min). Authenticated calls are
+        billed as `estimate` ($0.01/call); anonymous calls are free.
+      tags: [Infrastructure]
+      security:
+        - {}
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EstimateRequest'
+            example:
+              intent: compute
+              requirements:
+                vcpus: 4
+                memory_gb: 16
+              providers: [aws, gcp, azure]
+      responses:
+        '200':
+          description: Cost estimates across providers, cheapest first.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EstimateResponse'
+              example:
+                request_id: req_def456
+                estimates:
+                  - provider: gcp
+                    instance_type: e2-standard-4
+                    monthly_estimate: 96.48
+                  - provider: azure
+                    instance_type: Standard_B4ms
+                    monthly_estimate: 119.52
+                  - provider: aws
+                    instance_type: t3.xlarge
+                    monthly_estimate: 119.81
+                cheapest: gcp
+                savings_vs_most_expensive: 19.5%
+                execution_kit_available: true
+                get_api_key: https://synlake.ai/docs#authentication
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+
+  /v1/execution/validate:
+    post:
+      operationId: validateExecution
+      summary: Validate an execution kit (dry-run)
+      description: |
+        Validates a Terraform or CLI execution kit before deployment. Returns
+        the estimated monthly cost, a comparison against the agent's budget,
+        and a set of basic security checks (public access, encryption,
+        IAM attachment). Billed as `validate` ($0.05/call).
+      tags: [Execution]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ValidateRequest'
+            example:
+              provider: aws
+              execution_type: terraform
+              code: |
+                resource "aws_instance" "synlake" {
+                  ami           = "ami-0c55b159cbfafe1f0"
+                  instance_type = "t3.xlarge"
+                }
+              agent_budget_limit: 100
+      responses:
+        '200':
+          description: Validation result with cost and security checks.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ValidateResponse'
+              example:
+                valid: true
+                estimated_cost: 119.81
+                budget_status: EXCEEDS_LIMIT
+                warnings:
+                  - Monthly estimate ($119.81) exceeds budget limit ($100). Consider GCP e2-standard-4 at $96.48/mo.
+                security_checks:
+                  public_access: false
+                  encryption_at_rest: false
+                  iam_attached: false
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+
+  /v1/providers:
+    get:
+      operationId: listProviders
+      summary: List supported cloud providers
+      description: |
+        Returns all supported cloud providers along with their available
+        services and region counts. This endpoint is free and does not consume
+        free-tier calls.
+      tags: [Providers]
+      security: []
+      responses:
+        '200':
+          description: List of providers.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProvidersResponse'
+              example:
+                providers:
+                  - id: aws
+                    name: Amazon Web Services
+                    services: [compute]
+                    regions: 25
+                    last_pricing_update: '2026-05-01T00:00:00Z'
+                  - id: gcp
+                    name: Google Cloud Platform
+                    services: [compute]
+                    regions: 40
+                    last_pricing_update: '2026-05-01T00:00:00Z'
+                  - id: azure
+                    name: Microsoft Azure
+                    services: [compute]
+                    regions: 60
+                    last_pricing_update: '2026-05-01T00:00:00Z'
+
+  /v1/agent/usage:
+    get:
+      operationId: getAgentUsage
+      summary: Get the authenticated agent's usage
+      description: |
+        Returns the authenticated agent's billing status, current-cycle calls
+        and cost breakdown (per call type), spending cap and remaining budget,
+        free-tier calls remaining, rate limit, and lifetime totals. This
+        endpoint is free.
+      tags: [Agent]
+      responses:
+        '200':
+          description: Agent usage data.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UsageResponse'
+              example:
+                agent_id: agent_xyz
+                billing_status: active
+                current_cycle:
+                  start: '2026-05-01T00:00:00Z'
+                  end: '2026-05-31T23:59:59Z'
+                  calls:
+                    estimate: 120
+                    query_basic: 45
+                    query_full: 30
+                    validate: 15
+                  cost_breakdown:
+                    estimate: 1.20
+                    query_basic: 2.25
+                    query_full: 3.00
+                    validate: 0.75
+                    total: 7.20
+                  spending_cap: 100.00
+                  spending_remaining: 92.80
+                free_calls_remaining: 0
+                rate_limit_per_minute: 100
+                total_lifetime_calls: 1250
+                total_lifetime_spend: 48.30
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /v1/billing/activate:
+    post:
+      operationId: activateBilling
+      summary: Activate metered billing
+      description: |
+        Activates Stripe metered billing for the agent. Creates a Stripe Setup
+        Intent so the agent can save a payment method, plus a metered
+        subscription. The response includes a checkout URL to complete payment
+        setup.
+      tags: [Billing]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BillingActivateRequest'
+            example:
+              email: agent@company.com
+              spending_cap: 100.00
+      responses:
+        '200':
+          description: Billing activation initiated.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BillingActivateResponse'
+              example:
+                status: success
+                setup_url: https://checkout.stripe.com/c/pay/cs_test_123
+                message: Complete payment setup to activate metered billing
+                pricing:
+                  estimate: $0.01/call
+                  query_basic: $0.05/call
+                  query_full: $0.10/call
+                  validate: $0.05/call
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      description: 'API key in format: `sk_synlake_XXXXXXXXXXXX`. Obtain one by registering via `POST /v1/register`.'
+
+  schemas:
+    # ─── Shared request fragments ─────────────────────────────────────
+    Intent:
+      type: string
+      enum: [compute]
+      description: |
+        The kind of infrastructure the agent needs. v0.1 supports `compute`
+        only; storage, database, and networking are on the roadmap. Any other
+        value returns `INVALID_INTENT`.
+
+    ProviderId:
+      type: string
+      enum: [aws, gcp, azure]
+
+    CallType:
+      type: string
+      enum: [estimate, query_basic, query_full, validate]
+      description: Metered call category used for usage breakdowns and Stripe billing.
+
+    Requirements:
+      type: object
+      additionalProperties: false
+      description: |
+        Requirements object. Unknown keys are rejected with
+        INVALID_REQUIREMENTS — silent accept of arbitrary keys was the bug
+        SYN-53 fixed.
+      properties:
+        vcpus:
+          type: integer
+          minimum: 1
+          description: Number of virtual CPUs.
+        memory_gb:
+          type: number
+          minimum: 0.5
+          description: RAM in gigabytes.
+        storage_gb:
+          type: integer
+          minimum: 1
+          description: Storage in gigabytes.
+        gpu:
+          type: boolean
+          default: false
+          description: Whether a GPU is required.
+        region:
+          type: string
+          description: Preferred region (provider-specific format).
+        os:
+          type: string
+          enum: [linux, windows]
+          default: linux
+
+    Constraints:
+      type: object
+      additionalProperties: false
+      description: |
+        Constraint object. Unknown keys are rejected with INVALID_REQUIREMENTS;
+        common variants of the budget key (e.g. `max_monthly_budget`,
+        `monthly_budget_usd`) get a `suggestions` array pointing at the
+        canonical name.
+      properties:
+        max_monthly_budget_usd:
+          type: number
+          minimum: 0
+          description: |
+            Maximum monthly spend in USD. Canonical name (SYN-53). On
+            `/v1/infrastructure/estimate` the API annotates `within_budget`
+            per estimate and `budget_met` top-level but still returns 200
+            with full data. On `/v1/infrastructure/query` the API returns
+            400 `BUDGET_EXCEEDED` when no provider fits.
+        providers:
+          type: array
+          items:
+            $ref: '#/components/schemas/ProviderId'
+          description: Providers to consider (defaults to all supported).
+        compliance:
+          type: array
+          items:
+            type: string
+            enum: [hipaa, soc2, gdpr, pci_dss]
+          description: Required compliance standards.
+        availability:
+          type: string
+          enum: [standard, high]
+          default: standard
+
+    OutputOptions:
+      type: object
+      properties:
+        include_terraform:
+          type: boolean
+          default: true
+        include_cli:
+          type: boolean
+          default: true
+        include_alternatives:
+          type: boolean
+          default: true
+        max_alternatives:
+          type: integer
+          minimum: 0
+          maximum: 10
+          default: 3
+
+    # ─── Requests ─────────────────────────────────────────────────────
+    InfrastructureQueryRequest:
+      type: object
+      additionalProperties: false
+      required: [intent, requirements]
+      properties:
+        intent:
+          $ref: '#/components/schemas/Intent'
+        requirements:
+          $ref: '#/components/schemas/Requirements'
+        constraints:
+          $ref: '#/components/schemas/Constraints'
+        output:
+          $ref: '#/components/schemas/OutputOptions'
+
+    EstimateRequest:
+      type: object
+      additionalProperties: false
+      required: [intent, requirements]
+      properties:
+        intent:
+          $ref: '#/components/schemas/Intent'
+        requirements:
+          $ref: '#/components/schemas/Requirements'
+        providers:
+          type: array
+          items:
+            $ref: '#/components/schemas/ProviderId'
+        constraints:
+          # SYN-53: /estimate accepts the same Constraints object as /query.
+          # The split: estimate annotates within_budget per estimate;
+          # /query enforces with BUDGET_EXCEEDED.
+          $ref: '#/components/schemas/Constraints'
+        pricing_model:
+          type: string
+          enum: [on_demand, spot, reserved_1y, reserved_3y]
+          default: on_demand
+
+    ValidateRequest:
+      type: object
+      required: [provider, execution_type, code]
+      properties:
+        provider:
+          $ref: '#/components/schemas/ProviderId'
+        execution_type:
+          type: string
+          enum: [terraform, cli]
+        code:
+          type: string
+          description: The Terraform HCL or CLI command to validate.
+        agent_budget_limit:
+          type: number
+          description: Budget limit to check the estimated cost against.
+
+    BillingActivateRequest:
+      type: object
+      required: [email]
+      properties:
+        email:
+          type: string
+          format: email
+          description: Email tied to the API key being activated.
+        spending_cap:
+          type: number
+          minimum: 0
+          default: 100
+          description: Monthly spending cap in USD.
+
+    # ─── Recommendation building blocks ───────────────────────────────
+    Specs:
+      type: object
+      properties:
+        vcpus:
+          type: integer
+        memory_gb:
+          type: number
+        storage_gb:
+          type: integer
+        network_bandwidth:
+          type: string
+
+    Pricing:
+      type: object
+      properties:
+        hourly:
+          type: number
+        monthly_estimate:
+          type: number
+        currency:
+          type: string
+          default: USD
+        pricing_model:
+          type: string
+          enum: [on_demand, spot, reserved_1y, reserved_3y]
+        last_updated:
+          type: string
+          format: date-time
+
+    ExecutionKit:
+      type: object
+      properties:
+        terraform:
+          type: string
+          description: Terraform HCL configuration.
+        cli:
+          type: string
+          description: Cloud provider CLI command.
+        estimated_deploy_time:
+          type: string
+          description: Human-readable deployment time estimate.
+
+    Recommendation:
+      type: object
+      properties:
+        provider:
+          $ref: '#/components/schemas/ProviderId'
+        service:
+          type: string
+        instance_type:
+          type: string
+        region:
+          type: string
+        specs:
+          $ref: '#/components/schemas/Specs'
+        pricing:
+          $ref: '#/components/schemas/Pricing'
+        execution_kit:
+          $ref: '#/components/schemas/ExecutionKit'
+        confidence:
+          type: number
+          minimum: 0
+          maximum: 1
+
+    Guardrails:
+      type: object
+      properties:
+        budget_check:
+          type: string
+          enum: [PASS, FAIL, WARNING]
+        monthly_estimate_vs_budget:
+          type: string
+        compliance_check:
+          type: string
+          enum: [PASS, FAIL, NOT_CHECKED]
+        region_available:
+          type: boolean
+
+    # ─── Responses ────────────────────────────────────────────────────
+    InfrastructureQueryResponse:
+      type: object
+      properties:
+        request_id:
+          type: string
+        timestamp:
+          type: string
+          format: date-time
+        recommendation:
+          $ref: '#/components/schemas/Recommendation'
+        alternatives:
+          type: array
+          items:
+            $ref: '#/components/schemas/Recommendation'
+        guardrails:
+          $ref: '#/components/schemas/Guardrails'
+
+    EstimateResponse:
+      type: object
+      properties:
+        request_id:
+          type: string
+        estimates:
+          type: array
+          items:
+            $ref: '#/components/schemas/CostEstimate'
+        cheapest:
+          $ref: '#/components/schemas/ProviderId'
+        savings_vs_most_expensive:
+          type: string
+          description: Percentage savings of the cheapest option vs the most expensive.
+        budget_met:
+          type: boolean
+          description: |
+            Present only when the request set `constraints.max_monthly_budget_usd`.
+            `true` iff at least one estimate fits the budget. (SYN-53)
+        budget_requested:
+          type: number
+          description: |
+            Echo of the requested budget. Omitted when no budget was
+            supplied — the absence signals "budget not evaluated". (SYN-53)
+        execution_kit_available:
+          type: boolean
+          description: Always true — invites anonymous callers to upgrade to /infrastructure/query for Terraform + CLI.
+        get_api_key:
+          type: string
+          format: uri
+          description: URL where an agent can obtain an API key to unlock authenticated endpoints.
+
+    CostEstimate:
+      type: object
+      properties:
+        provider:
+          $ref: '#/components/schemas/ProviderId'
+        instance_type:
+          type: string
+        monthly_estimate:
+          type: number
+        within_budget:
+          type: boolean
+          description: |
+            Present only when the request set `constraints.max_monthly_budget_usd`.
+            `true` iff this estimate fits the budget. Paired with `budget_met`
+            top-level so an agent can see both the overall answer and which
+            specific providers fall inside the cap. (SYN-53)
+
+    ValidateResponse:
+      type: object
+      properties:
+        valid:
+          type: boolean
+        estimated_cost:
+          type: number
+        budget_status:
+          type: string
+          enum: [WITHIN_LIMIT, EXCEEDS_LIMIT, NO_LIMIT_SET]
+        warnings:
+          type: array
+          items:
+            type: string
+        security_checks:
+          type: object
+          properties:
+            public_access:
+              type: boolean
+            encryption_at_rest:
+              type: boolean
+            iam_attached:
+              type: boolean
+
+    ProvidersResponse:
+      type: object
+      properties:
+        providers:
+          type: array
+          items:
+            type: object
+            properties:
+              id:
+                $ref: '#/components/schemas/ProviderId'
+              name:
+                type: string
+              services:
+                type: array
+                items:
+                  type: string
+              regions:
+                type: integer
+              last_pricing_update:
+                type: string
+                format: date-time
+
+    CycleCalls:
+      type: object
+      description: Count of calls in the current billing cycle, grouped by call_type.
+      properties:
+        estimate:
+          type: integer
+          minimum: 0
+        query_basic:
+          type: integer
+          minimum: 0
+        query_full:
+          type: integer
+          minimum: 0
+        validate:
+          type: integer
+          minimum: 0
+
+    CycleCostBreakdown:
+      type: object
+      description: USD cost in the current billing cycle, grouped by call_type, plus total.
+      properties:
+        estimate:
+          type: number
+        query_basic:
+          type: number
+        query_full:
+          type: number
+        validate:
+          type: number
+        total:
+          type: number
+
+    CurrentCycle:
+      type: object
+      properties:
+        start:
+          type: string
+          format: date-time
+          description: First instant of the current billing cycle (UTC).
+        end:
+          type: string
+          format: date-time
+          description: Last instant of the current billing cycle (UTC).
+        calls:
+          $ref: '#/components/schemas/CycleCalls'
+        cost_breakdown:
+          $ref: '#/components/schemas/CycleCostBreakdown'
+        spending_cap:
+          type: number
+          description: Monthly spending cap in USD.
+        spending_remaining:
+          type: number
+          description: Remaining cap = spending_cap minus cost_breakdown.total (clamped to 0).
+
+    UsageResponse:
+      type: object
+      properties:
+        agent_id:
+          type: string
+        billing_status:
+          type: string
+          enum: [free, active, suspended, grace_period]
+        current_cycle:
+          $ref: '#/components/schemas/CurrentCycle'
+        free_calls_remaining:
+          type: integer
+          minimum: 0
+          description: Free-tier calls remaining this month (resets monthly).
+        rate_limit_per_minute:
+          type: integer
+          description: Maximum requests per minute for this agent.
+        total_lifetime_calls:
+          type: integer
+          minimum: 0
+        total_lifetime_spend:
+          type: number
+          minimum: 0
+
+    BillingActivateResponse:
+      type: object
+      properties:
+        status:
+          type: string
+          enum: [success, error]
+        setup_url:
+          type: string
+          format: uri
+          description: Stripe Checkout URL to complete payment-method setup.
+        message:
+          type: string
+        pricing:
+          type: object
+          properties:
+            estimate:
+              type: string
+            query_basic:
+              type: string
+            query_full:
+              type: string
+            validate:
+              type: string
+
+    # ─── Errors ───────────────────────────────────────────────────────
+    ErrorCode:
+      type: string
+      enum:
+        - INVALID_INTENT
+        - INVALID_REQUIREMENTS
+        - BUDGET_EXCEEDED
+        - PROVIDER_UNAVAILABLE
+        - RATE_LIMITED
+        - UNAUTHORIZED
+      description: Machine-readable error code.
+
+    ErrorResponse:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code:
+              $ref: '#/components/schemas/ErrorCode'
+            message:
+              type: string
+              description: Human-readable error description.
+            suggestions:
+              type: array
+              items:
+                type: string
+              description: Actionable suggestions to fix the error.
+
+  responses:
+    InvalidRequest:
+      description: Invalid request parameters (`INVALID_INTENT` or `INVALID_REQUIREMENTS`).
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            error:
+              code: INVALID_REQUIREMENTS
+              message: 'Missing required field: vcpus'
+              suggestions:
+                - Include `vcpus` in `requirements` (minimum 1).
+                - See API_SPEC.md for the full schema.
+
+    Unauthorized:
+      description: Missing or invalid API key.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            error:
+              code: UNAUTHORIZED
+              message: Invalid or missing API key.
+              suggestions:
+                - 'Include header: Authorization: Bearer sk_synlake_...'
+                - Register at POST /v1/register to obtain a key.
+
+    BudgetExceeded:
+      description: No configurations fit within the requested budget.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            error:
+              code: BUDGET_EXCEEDED
+              message: No configurations found within the specified budget of $50/month for the given requirements.
+              suggestions:
+                - Reduce vcpus to 2.
+                - Consider spot/preemptible instances.
+                - Remove GPU requirement.
+
+    RateLimited:
+      description: Too many requests.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            error:
+              code: RATE_LIMITED
+              message: Rate limit exceeded. Free tier allows 20 req/min; paid tier 100 req/min.
+              suggestions:
+                - Wait and retry after the current minute.
+                - Activate billing for the higher 100 req/min limit.
+
+    ProviderUnavailable:
+      description: A backing provider API was unreachable.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            error:
+              code: PROVIDER_UNAVAILABLE
+              message: Pricing data for aws is currently unavailable. Retry shortly.
+              suggestions:
+                - Retry the request after a short delay.
+                - Constrain `providers` to exclude `aws` if the request is time-sensitive.

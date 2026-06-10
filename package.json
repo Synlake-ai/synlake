@@ -1,0 +1,51 @@
+{
+  "name": "@synlake-ai/mcp-server",
+  "version": "0.1.1",
+  "description": "Synlake MCP Server — Cloud infrastructure for AI agents. Compare, estimate, and deploy across AWS, GCP, and Azure.",
+  "mcpName": "io.github.synlake-ai/mcp-server",
+  "type": "module",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "bin": {
+    "synlake-mcp": "dist/bin.js"
+  },
+  "files": [
+    "dist",
+    "server.json",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "tsc",
+    "prepublishOnly": "npm run build"
+  },
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "cloud",
+    "infrastructure",
+    "aws",
+    "gcp",
+    "azure",
+    "terraform",
+    "ai-agents",
+    "synlake"
+  ],
+  "author": "Synlake LLC <admin@synlake.ai>",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/synlake-ai/synlake"
+  },
+  "homepage": "https://synlake.ai",
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.29.0",
+    "zod": "^3.23.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.7.0",
+    "typescript": "^5.6.0"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}
